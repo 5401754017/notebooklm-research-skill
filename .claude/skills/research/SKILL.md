@@ -7,10 +7,55 @@ description: Use when the user says "/research find [topic]", "/research debate 
 
 A skill that automates academic research workflows: finding foundational papers via citation networks, uploading them to Google NotebookLM, conducting AI dialectical learning (left-right brain debate), and generating structured study notes.
 
-## Prerequisites
+## Prerequisites (auto-detect and auto-install)
 
-- **notebooklm-mcp-cli** must be installed and authenticated (`nlm login`)
-- MCP server `notebooklm-mcp` must be configured in Claude Code
+Before running any sub-command, check prerequisites in order. Stop at the first missing item, ask the user for approval, install it, then re-check.
+
+### 1. notebooklm-mcp (required)
+
+**Detect:** Check if `mcp__notebooklm-mcp__*` tools are available in the current session.
+
+**If missing**, tell the user:
+
+> 這個 skill 需要 NotebookLM MCP 來上傳論文和查詢筆記本。要幫你安裝嗎？
+
+If the user approves, run these steps in order:
+
+```bash
+# Step 1: Install notebooklm-mcp-cli
+pip install notebooklm-mcp-cli
+
+# Step 2: Register as MCP server in Claude Code
+nlm setup add claude-code
+
+# Step 3: Login to Google account (opens browser)
+nlm login
+```
+
+After `nlm login`, tell the user:
+> 瀏覽器會開啟 Google 登入頁面，請完成登入後回來。登入完成了嗎？
+
+Wait for user confirmation, then continue.
+
+**Note:** After installing a new MCP server, the user needs to restart Claude Code for the tools to become available. Tell the user:
+> NotebookLM MCP 已安裝完成！請重啟 Claude Code，然後再次執行 `/research {sub-command} {topic}`。
+
+### 2. Claude in Chrome (optional, enhances `find` sub-command)
+
+**Detect:** Check if `mcp__Claude_in_Chrome__*` tools are available in the current session.
+
+**If missing and sub-command is `find`**, tell the user:
+
+> Scholar 自動抓取需要 Claude in Chrome 擴充功能。沒有的話，找不到 arXiv 版本的論文會列成手動下載清單。
+> 
+> 安裝方式：
+> 1. 到 Chrome Web Store 搜尋 **"Claude in Chrome"** 安裝擴充功能
+> 2. 重啟 Claude Code
+> 3. 輸入 `/chrome` 啟用
+>
+> 要現在去安裝嗎？還是先跳過，之後再裝？
+
+If the user chooses to skip, proceed without Scholar auto-fetch (all non-arXiv papers go to manual checklist). Do NOT block the workflow.
 
 ## Usage
 
@@ -257,6 +302,6 @@ Convert the topic to a URL-friendly slug for directory names:
 ## Error Handling
 
 - **OpenAlex API errors:** If request fails, use WebSearch results only and inform the user.
-- **NotebookLM MCP not available:** Tell the user: 「MCP 工具這次沒有載入，請重啟 Claude Code 再試一次。如果重啟後仍然沒有，再執行 `nlm setup add claude-code` 重新設定。」Do NOT suggest reinstalling notebooklm-mcp-cli or re-running `nlm login` — the user has already set these up.
+- **NotebookLM MCP not available:** This should be caught by the Prerequisites check. If somehow reached here, re-run the Prerequisites auto-install flow.
 - **No papers found:** If all sources return no useful results, inform the user and suggest alternative search terms or a more specific sub-field.
 - **No debate records for review:** If current conversation has no `## Question N:` sections, tell the user to run `/research debate` first.
