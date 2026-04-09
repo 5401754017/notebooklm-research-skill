@@ -38,7 +38,7 @@ This sub-command uses a **hybrid approach**:
   - Output: JSON to **stdout** (no files written)
 - **Claude** handles WebSearch for pioneers and surveys, reading script output, generating Scholar checklist, and uploading to NotebookLM via MCP
 
-**Link strategy:** arXiv links only (reliable, free, NotebookLM-compatible). Papers without arXiv versions get a Google Scholar link for manual download.
+**Link strategy:** arXiv links are the primary target (reliable, free, NotebookLM-compatible). Papers without arXiv versions are automatically searched on Google Scholar via Chrome MCP to find PDF links (requires Claude in Chrome extension). Papers that still can't be resolved get a manual download checklist.
 
 ### Steps
 
@@ -72,29 +72,57 @@ This sub-command uses a **hybrid approach**:
      }
      ```
 
-3. **Display Scholar checklist (papers needing manual download)**
+3. **Scholar 自動抓取（Chrome MCP）**
    - From the JSON, filter all papers where `link.type == "Scholar"`
+   - If no Scholar papers, skip this step entirely
+   - If Chrome MCP tools (`mcp__Claude_in_Chrome__*`) are not available, skip this step and go to Step 4 with the full Scholar list
+   - For each Scholar paper, sequentially:
+
+     a. Use `mcp__Claude_in_Chrome__navigate` to open the paper's Scholar URL
+
+     b. Use `mcp__Claude_in_Chrome__read_page` to read the search results page
+
+     c. Analyze page content:
+        - **CAPTCHA detection:** If the page contains "unusual traffic", "not a robot", CAPTCHA-related text → **immediately stop ALL Scholar auto-fetching** (not just this paper). All remaining Scholar papers go to the manual checklist in Step 4.
+        - **Find PDF links** in the search results, in this priority order:
+          1. arXiv links (sometimes Scholar finds arXiv versions the script missed)
+          2. `[PDF]` links next to results (Scholar marks free PDFs)
+          3. PMC / PubMed Central links (free biomedical literature)
+        - **Title matching:** Verify the found result's title roughly matches the target paper title (avoid grabbing the wrong paper)
+
+     d. Result handling:
+        - Found arXiv link → convert to PDF URL (`/abs/` → `/pdf/`), mark as resolved
+        - Found other PDF/PMC link → record the URL, mark as resolved
+        - Not found → keep in manual checklist for Step 4
+
+     e. **Wait 3-5 seconds between each Scholar request** to avoid triggering rate limiting
+
+   - Report: 「Scholar 自動抓取：X/Y 篇成功找到 PDF 連結」
+
+4. **Display Scholar checklist (papers still needing manual download)**
+   - Only show papers that Step 3 failed to resolve (or all Scholar papers if Chrome MCP was unavailable)
+   - If Step 3 resolved all papers, skip this step
    - Display in conversation:
      ```
-     以下論文無 arXiv 版本，需手動下載後上傳至 NotebookLM：
+     以下論文無法自動取得，需手動下載後上傳至 NotebookLM：
      - [ ] {title} ({year}) — {Scholar URL}
      ```
-   - If all papers have arXiv links, skip this section
 
-4. **Upload to NotebookLM (if MCP available)**
+5. **Upload to NotebookLM (if MCP available)**
    - Call `notebook_create` to create a notebook named: "Research: {Topic}"
-   - Collect arXiv URLs from JSON + survey paper URLs from Step 1b
-   - Use `source_add` with `source_type="url"` and the `urls` parameter to batch-upload all arXiv links
+   - Collect ALL successful URLs: arXiv URLs from JSON + PDF URLs found by Chrome MCP in Step 3 + survey paper URLs from Step 1b
+   - Use `source_add` with `source_type="url"` and the `urls` parameter to batch-upload all links
    - Report upload results: "Created notebook with Z sources (X papers + Y surveys)"
    - If MCP tools are not available, skip and inform the user
 
 ### Output (conversation only, no files)
 - Print pioneers summary
-- Print Scholar checklist (if any)
+- Print Scholar auto-fetch results (if any Scholar papers were processed)
+- Print remaining Scholar checklist (if any papers still unresolved)
 - Print upload result: "Created NotebookLM notebook 'Research: {Topic}' with Z sources"
 - Print next-step hint:
   ```
-  論文已上傳完成。如需手動補充論文（如上方 Scholar checklist），現在是最佳時機。
+  論文已上傳完成。如需手動補充論文（如上方 checklist），現在是最佳時機。
   準備好後執行 /research debate {Topic} 開始辯證學習。
   ```
 
