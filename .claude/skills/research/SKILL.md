@@ -92,13 +92,13 @@ This sub-command uses a **hybrid approach**:
    a. Use `WebSearch` to search for: "[topic] most influential researchers foundational papers highly cited"
       - Identify the top 3 researchers and summarize their contributions
 
-   b. Use 3 `WebSearch` queries to find comprehensive survey/review/tutorial papers on arXiv:
-      - `"[topic]" survey OR review site:arxiv.org`
-      - `"[topic]" tutorial comprehensive overview site:arxiv.org`
-      - `"[topic]" foundations principles site:arxiv.org`
-      - Find 3-5 survey/review/tutorial papers total (deduplicate across queries)
+   b. Use a second `WebSearch` to search for: `"[topic]" survey OR review paper`
+      - Find 1-2 comprehensive survey/review papers (any source, not limited to arXiv)
+      - Verify each result is genuinely about the topic (title must clearly match), discard tangential results
+      - For each survey found:
+        - If it has an arXiv URL → note the arXiv PDF URL directly
+        - If no arXiv URL → add to the Scholar auto-fetch list in Step 3 (Chrome MCP will find the PDF)
       - These provide broad background knowledge and help NotebookLM answer conceptual questions during debate
-      - Note their arXiv PDF URLs (use `/pdf/` not `/abs/`) for upload in Step 4
 
 2. **Run the paper discovery script**
    - Determine the topic slug (lowercase, hyphens, no special chars)
