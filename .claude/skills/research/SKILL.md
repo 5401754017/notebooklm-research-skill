@@ -121,6 +121,10 @@ This sub-command uses a **hybrid approach**:
    - From the JSON, filter all papers where `link.type == "Scholar"`
    - If no Scholar papers, skip this step entirely
    - If Chrome MCP tools (`mcp__Claude_in_Chrome__*`) are not available, skip this step and go to Step 4 with the full Scholar list
+   - **Before starting:** Call `mcp__Claude_in_Chrome__tabs_context_mcp` to verify Chrome is actually connected. If it returns a connection error, tell the user:
+     > Scholar 自動抓取需要 Chrome 瀏覽器。請先開啟 Chrome（並確認 Claude in Chrome 擴充功能已啟用），完成後告訴我。
+
+     Wait for user confirmation, then retry `tabs_context_mcp`. If still failing, skip to Step 4 with the full Scholar list.
    - For each Scholar paper, sequentially:
 
      a. Use `mcp__Claude_in_Chrome__navigate` to open the paper's Scholar URL
