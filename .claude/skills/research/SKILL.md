@@ -1,11 +1,11 @@
 ---
 name: research
-description: Use when the user says "/research find [topic]", "/research debate [topic]", or "/research review [topic]". Automates academic literature discovery using citation networks, NotebookLM-powered learning through AI dialectical debate, and structured note generation.
+description: Use when the user says "/research find [topic]" or "/research review [topic]". Automates academic literature discovery, NotebookLM-powered dialectical learning, and structured note generation.
 ---
 
 # Research Workflow Skill
 
-A skill that automates academic research workflows: finding foundational papers via citation networks, uploading them to Google NotebookLM, conducting AI dialectical learning (left-right brain debate), and generating structured study notes.
+A skill that automates academic research workflows: finding foundational papers via citation networks, uploading them to Google NotebookLM, conducting AI dialectical learning (7 progressive questions), and generating structured study notes.
 
 ## Prerequisites (auto-detect and auto-install)
 
@@ -59,11 +59,10 @@ If the user chooses to skip, proceed without Scholar auto-fetch (all non-arXiv p
 
 ## Usage
 
-The skill accepts three sub-commands via `$ARGUMENTS`:
+The skill accepts two sub-commands via `$ARGUMENTS`:
 
-- `/research find [topic]` — Find foundational papers and upload to NotebookLM
-- `/research debate [topic]` — Conduct AI dialectical learning on a topic
-- `/research review [topic]` — Generate structured study notes from the current debate session
+- `/research find [topic]` — Find papers, upload to NotebookLM, and auto-start dialectical learning
+- `/research review [topic]` — Generate structured study notes from the current session
 
 Parse `$ARGUMENTS` to determine the sub-command (first word) and topic (remaining words).
 
@@ -72,7 +71,7 @@ Parse `$ARGUMENTS` to determine the sub-command (first word) and topic (remainin
 ## Sub-command: `find`
 
 ### Purpose
-Follow the citation trail ("顺藤摸瓜") to find a field's foundational literature automatically.
+Follow the citation trail ("顺藤摸瓜") to find a field's foundational literature, upload to NotebookLM, then automatically begin dialectical learning.
 
 ### Architecture
 This sub-command uses a **hybrid approach**:
@@ -81,13 +80,21 @@ This sub-command uses a **hybrid approach**:
   - arXiv API: find free full-text links (3s delay per request — strictly enforced)
   - Fallback: Google Scholar link for papers not on arXiv
   - Output: JSON to **stdout** (no files written)
-- **Claude** handles WebSearch for pioneers and surveys, reading script output, generating Scholar checklist, and uploading to NotebookLM via MCP
+- **Claude** handles WebSearch for pioneers and surveys, reading script output, generating Scholar checklist, uploading to NotebookLM via MCP, and conducting dialectical learning
 
 **Link strategy:** arXiv links are the primary target (reliable, free, NotebookLM-compatible). Papers without arXiv versions are automatically searched on Google Scholar via Chrome MCP to find PDF links (requires Claude in Chrome extension). Papers that still can't be resolved get a manual download checklist.
 
 ### Steps
 
-1. **Find the field's pioneers ("今生") + survey papers**
+1. **Domain clarification (if needed)**
+   - If the user's topic is vague or broad (e.g., "AI", "machine learning", "biology"), help them narrow down:
+     - Ask: 「你想了解 {topic} 的哪個面向？例如：基礎理論、某個具體應用、最新進展、或是某個子領域？」
+     - Based on the user's answer, refine the topic to a more specific research direction
+     - Confirm the refined topic: 「所以我們聚焦在「{refined topic}」，這樣對嗎？」
+     - Wait for user confirmation before proceeding
+   - If the topic is already specific and clear (e.g., "Transformer attention mechanism", "CRISPR gene editing efficiency"), skip this step and proceed directly
+
+2. **Find the field's pioneers ("今生") + survey papers**
 
    a. Use `WebSearch` to search for: "[topic] most influential researchers foundational papers highly cited"
       - Identify the top 3 researchers and summarize their contributions
@@ -97,12 +104,14 @@ This sub-command uses a **hybrid approach**:
       - Verify each result is genuinely about the topic (title must clearly match), discard tangential results
       - For each survey found:
         - If it has an arXiv URL → note the arXiv PDF URL directly
-        - If no arXiv URL → add to the Scholar auto-fetch list in Step 3 (Chrome MCP will find the PDF)
-      - These provide broad background knowledge and help NotebookLM answer conceptual questions during debate
+        - If no arXiv URL → add to the Scholar auto-fetch list in Step 4 (Chrome MCP will find the PDF)
+      - These provide broad background knowledge and help NotebookLM answer conceptual questions during dialectical learning
 
-2. **Run the paper discovery script**
-   - Determine the topic slug (lowercase, hyphens, no special chars)
-   - Run via Bash and capture stdout:
+3. **Run the paper discovery script + first upload batch**
+
+   a. Determine the topic slug (lowercase, hyphens, no special chars)
+
+   b. Run via Bash and capture stdout:
      ```
      python "$SKILL_DIR/scripts/find_papers.py" --topic "{topic}" --top 10
      ```
@@ -117,14 +126,22 @@ This sub-command uses a **hybrid approach**:
      }
      ```
 
-3. **Scholar 自動抓取（Chrome MCP）**
+   c. **Immediately create notebook and upload arXiv papers (first batch):**
+      - Call `notebook_create` to create a notebook named: "Research: {Topic}"
+      - Collect all papers where `link.type == "arXiv"` + survey paper URLs from Step 2b that have arXiv URLs
+      - Use `source_add` with `source_type="url"` to batch-upload these links
+      - Report: 「第一批上傳完成：X 篇 arXiv 論文 + Y 篇 survey」
+
+   d. Identify remaining papers where `link.type == "Scholar"` for Step 4
+
+4. **Scholar auto-fetch (Chrome MCP)**
    - From the JSON, filter all papers where `link.type == "Scholar"`
    - If no Scholar papers, skip this step entirely
-   - If Chrome MCP tools (`mcp__Claude_in_Chrome__*`) are not available, skip this step and go to Step 4 with the full Scholar list
+   - If Chrome MCP tools (`mcp__Claude_in_Chrome__*`) are not available, skip this step and go to Step 5 with the full Scholar list
    - **Before starting:** Call `mcp__Claude_in_Chrome__tabs_context_mcp` to verify Chrome is actually connected. If it returns a connection error, tell the user:
      > Scholar 自動抓取需要 Chrome 瀏覽器。請先開啟 Chrome（並確認 Claude in Chrome 擴充功能已啟用），完成後告訴我。
 
-     Wait for user confirmation, then retry `tabs_context_mcp`. If still failing, skip to Step 4 with the full Scholar list.
+     Wait for user confirmation, then retry `tabs_context_mcp`. If still failing, skip to Step 5 with the full Scholar list.
    - For each Scholar paper, sequentially:
 
      a. Use `mcp__Claude_in_Chrome__navigate` to open the paper's Scholar URL
@@ -132,7 +149,7 @@ This sub-command uses a **hybrid approach**:
      b. Use `mcp__Claude_in_Chrome__read_page` to read the search results page
 
      c. Analyze page content:
-        - **CAPTCHA detection:** If the page contains "unusual traffic", "not a robot", CAPTCHA-related text → **immediately stop ALL Scholar auto-fetching** (not just this paper). All remaining Scholar papers go to the manual checklist in Step 4.
+        - **CAPTCHA detection:** If the page contains "unusual traffic", "not a robot", CAPTCHA-related text → **immediately stop ALL Scholar auto-fetching** (not just this paper). All remaining Scholar papers go to the manual checklist in Step 5.
         - **Find PDF links** in the search results, in this priority order:
           1. arXiv links (sometimes Scholar finds arXiv versions the script missed)
           2. `[PDF]` links next to results (Scholar marks free PDFs)
@@ -142,120 +159,112 @@ This sub-command uses a **hybrid approach**:
      d. Result handling:
         - Found arXiv link → convert to PDF URL (`/abs/` → `/pdf/`), mark as resolved
         - Found other PDF/PMC link → record the URL, mark as resolved
-        - Not found → keep in manual checklist for Step 4
+        - Not found → keep in manual checklist for Step 5
 
      e. **Wait 3-5 seconds between each Scholar request** to avoid triggering rate limiting
 
    - Report: 「Scholar 自動抓取：X/Y 篇成功找到 PDF 連結」
 
-4. **Display Scholar checklist (papers still needing manual download)**
-   - Only show papers that Step 3 failed to resolve (or all Scholar papers if Chrome MCP was unavailable)
-   - If Step 3 resolved all papers, skip this step
-   - Display in conversation:
-     ```
-     以下論文無法自動取得，需手動下載後上傳至 NotebookLM：
-     - [ ] {title} ({year}) — {Scholar URL}
-     ```
+5. **Upload Scholar-resolved papers (second batch) + display checklist**
 
-5. **Upload to NotebookLM (if MCP available)**
-   - Call `notebook_create` to create a notebook named: "Research: {Topic}"
-   - Collect ALL successful URLs: arXiv URLs from JSON + PDF URLs found by Chrome MCP in Step 3 + survey paper URLs from Step 1b
-   - Use `source_add` with `source_type="url"` and the `urls` parameter to batch-upload all links
-   - Report upload results: "Created notebook with Z sources (X papers + Y surveys)"
-   - If MCP tools are not available, skip and inform the user
+   a. **Second batch upload:**
+      - Collect all PDF URLs successfully found by Chrome MCP in Step 4
+      - If any were found, use `source_add` to upload them to the existing notebook
+      - Report: 「第二批上傳完成：X 篇 Scholar 論文。NotebookLM 共 Z 篇來源。」
 
-### Output (conversation only, no files)
-- Print pioneers summary
-- Print Scholar auto-fetch results (if any Scholar papers were processed)
-- Print remaining Scholar checklist (if any papers still unresolved)
-- Print upload result: "Created NotebookLM notebook 'Research: {Topic}' with Z sources"
-- Print next-step hint:
-  ```
-  論文已上傳完成。如需手動補充論文（如上方 checklist），現在是最佳時機。
-  準備好後執行 /research debate {Topic} 開始辯證學習。
-  ```
+   b. **Display checklist for remaining unresolved papers:**
+      - Only show papers that Step 4 failed to resolve (or all Scholar papers if Chrome MCP was unavailable)
+      - If all papers were resolved, skip the checklist
+      - Display in conversation:
+        ```
+        以下論文無法自動取得，需手動下載後上傳至 NotebookLM：
+        - [ ] {title} ({year}) — {Scholar URL}
+        ```
 
----
+6. **Summary before dialectical learning**
+   - Print total: 「NotebookLM 筆記本 'Research: {Topic}' 共 Z 篇來源。開始辯證學習...」
+   - If there are unresolved papers in the checklist, add:
+     「如需手動補充論文（如上方 checklist），可以隨時上傳至 NotebookLM。」
 
-## Sub-command: `debate`
+7. **Dialectical learning (auto-start after upload)**
 
-### Purpose
-Conduct AI dialectical learning ("左右互搏") using NotebookLM as the evidence-grounded oracle and Claude as the critical analyst.
+   **Language rule: ALL `notebook_query` calls must use Traditional Chinese (繁體中文).**
 
-**Language rule: ALL `notebook_query` calls must use Traditional Chinese (繁體中文).**
+   a. **Select the notebook** — use the notebook created in Step 3c (no need to search)
 
-### Steps
+   b. **Display 7 progressive questions (shallow to deep):**
+      Based on the topic, generate 7 questions in Traditional Chinese:
+      - **Q1（基礎）：**「{topic} 的核心定義與基本原則是什麼？」
+      - **Q2（演進）：**「{topic} 歷史上經歷了哪些關鍵發展階段？」
+      - **Q3（機制）：**「{topic} 的底層機制、算法或理論框架是什麼？」
+      - **Q4（應用）：**「{topic} 目前最普遍的實際應用場景有哪些？」
+      - **Q5（爭議）：**「{topic} 目前有哪些核心爭議、侷限與未解問題？」
+      - **Q6（瓶頸）：**「{topic} 目前的技術上限與根本瓶頸是什麼？」
+      - **Q7（前沿）：**「{topic} 最新的突破方向與未來研究趨勢是什麼？」
+      - Display the 7 questions, then immediately proceed (no confirmation needed)
 
-1. **Select the NotebookLM notebook**
-   - Call `notebook_list` to get all notebooks
-   - Try to auto-match by looking for a notebook whose name contains the topic
-   - If no match or multiple matches, list the options and ask the user to choose (use AskUserQuestion)
+   c. **Dialectical loop for each question Q1 through Q7:**
 
-2. **Generate 5 progressive questions (shallow to deep)**
-   - Based on the topic, generate 5 questions in Traditional Chinese that progress from foundational to frontier:
-     - **Q1（基礎）：**「{topic} 的核心定義與基本原則是什麼？」
-     - **Q2（演進）：**「{topic} 歷史上經歷了哪些關鍵發展階段？」
-     - **Q3（機制）：**「{topic} 的底層機制、算法或理論框架是什麼？」
-     - **Q4（爭議）：**「{topic} 目前有哪些核心爭議、侷限與未解問題？」
-     - **Q5（前沿）：**「{topic} 最新的突破方向與未來研究趨勢是什麼？」
-   - Display the 5 questions, then immediately proceed (no confirmation needed)
+      i. **NotebookLM Query（文獻依據）**
+         - Call `notebook_query` with the question **in Traditional Chinese** on the notebook
+         - This returns a citation-backed answer grounded in the uploaded papers
 
-3. **Dialectical loop for each question**
-   For each question Q1 through Q5:
+      ii. **Claude Critical Analysis（批判分析）**
+         - Analyze the NotebookLM response with critical thinking
+         - Identify:
+           - Logical gaps or circular reasoning
+           - Historical limitations of the cited sources
+           - Blind spots or perspectives not covered
+           - Assumptions that may not hold in current context
+         - Suggest 2-3 follow-up questions for deeper exploration
 
-   a. **NotebookLM Query（文獻依據）**
-      - Call `notebook_query` with the question **in Traditional Chinese** on the selected notebook
-      - This returns a citation-backed answer grounded in the uploaded papers
+      iii. **Output format for each question:**
+         ```
+         ## Question {N}: {question text}
 
-   b. **Claude Critical Analysis（批判分析）**
-      - Analyze the NotebookLM response with critical thinking
-      - Identify:
-        - Logical gaps or circular reasoning
-        - Historical limitations of the cited sources
-        - Blind spots or perspectives not covered
-        - Assumptions that may not hold in current context
-      - Suggest 2-3 follow-up questions for deeper exploration
+         ### NotebookLM 的回答（文獻依據）
+         {NotebookLM response with citations}
 
-   c. **Output format for each question:**
-      ```
-      ## Question {N}: {question text}
+         ### 批判分析
+         {Claude's dialectical critique}
 
-      ### NotebookLM 的回答（文獻依據）
-      {NotebookLM response with citations}
+         ### 建議延伸問題
+         1. {deeper question 1}
+         2. {deeper question 2}
+         3. {deeper question 3}
 
-      ### 批判分析
-      {Claude's dialectical critique}
+         ---
+         ```
 
-      ### 建議延伸問題
-      1. {deeper question 1}
-      2. {deeper question 2}
-      3. {deeper question 3}
-
-      ---
-      ```
-
-4. **User continuation**
-   - After all 5 questions, inform the user:
-     「5 個核心問題已探討完畢。你可以繼續提問，我會以同樣的辯證模式回答——先查詢 NotebookLM 取得文獻依據，再進行批判分析。」
-   - If the user asks more questions, repeat step 3 for each new question
+   d. **User continuation**
+      - After all 7 questions, inform the user:
+        「7 個核心問題已探討完畢。你可以繼續提問，我會以同樣的辯證模式回答——先查詢 NotebookLM 取得文獻依據，再進行批判分析。
+        準備好後執行 /research review {Topic} 來生成結構化筆記。」
+      - If the user asks more questions, repeat the dialectical loop (step 7c) for each new question
 
 ### Output
-- Progressive display of each question's NotebookLM answer + Claude critique (in conversation)
-- No files written
+- Print pioneers summary
+- Print first upload result: 「第一批上傳：X 篇 arXiv + Y 篇 survey → NotebookLM」
+- Print Scholar auto-fetch results (if any)
+- Print second upload result (if any Scholar papers resolved)
+- Print remaining Scholar checklist (if any papers still unresolved)
+- Print total sources count
+- Automatically proceed to dialectical learning (7 questions)
+- After 7 questions, prompt for continuation or `/research review`
 
 ---
 
 ## Sub-command: `review`
 
 ### Purpose
-Synthesize all learning from the current debate session into structured study notes.
+Synthesize all learning from the current session into structured study notes.
 
 ### Steps
 
-1. **Extract debate records from current conversation**
-   - Scan the current conversation for sections matching the format `## Question {N}:` (produced by the debate sub-command)
+1. **Extract dialectical records from current conversation**
+   - Scan the current conversation for sections matching the format `## Question {N}:` (produced by the dialectical learning in the `find` sub-command)
    - Extract each question's NotebookLM answer and Claude critique
-   - If no debate records found in the current conversation, tell the user: 「目前對話中沒有找到 debate 記錄，請先執行 /research debate {topic}」
+   - If no records found in the current conversation, tell the user: 「目前對話中沒有找到辯證學習記錄，請先執行 /research find {topic}」
 
 2. **Generate structured review**
    - Analyze all Q&A pairs and critiques to produce:
@@ -272,17 +281,23 @@ Synthesize all learning from the current debate session into structured study no
    ## 3. 歷史發展脈絡
    {重大里程碑與範式轉移的時間線}
 
-   ## 4. 核心爭議與不同學派
+   ## 4. 實際應用場景
+   {目前最普遍的應用、產業採用情況與成功案例}
+
+   ## 5. 核心爭議與不同學派
    {主要論戰、對立觀點及其論據基礎}
 
-   ## 5. 知識空白與盲點
+   ## 6. 技術瓶頸與上限
+   {目前的根本限制、效能瓶頸與理論天花板}
+
+   ## 7. 知識空白與盲點
    {現有文獻覆蓋不足或理解不完整的領域}
 
-   ## 6. 建議學習路徑
+   ## 8. 建議學習路徑
    {建議閱讀的論文、待探索的主題、需培養的技能}
 
-   ## 7. 來源文獻
-   {debate 過程中引用的所有論文，格式化為引用列表}
+   ## 9. 來源文獻
+   {辯證學習過程中引用的所有論文，格式化為引用列表}
    ```
 
 3. **Save review**
@@ -308,4 +323,4 @@ Convert the topic to a URL-friendly slug for directory names:
 - **OpenAlex API errors:** If request fails, use WebSearch results only and inform the user.
 - **NotebookLM MCP not available:** This should be caught by the Prerequisites check. If somehow reached here, re-run the Prerequisites auto-install flow.
 - **No papers found:** If all sources return no useful results, inform the user and suggest alternative search terms or a more specific sub-field.
-- **No debate records for review:** If current conversation has no `## Question N:` sections, tell the user to run `/research debate` first.
+- **No dialectical records for review:** If current conversation has no `## Question N:` sections, tell the user to run `/research find` first.
